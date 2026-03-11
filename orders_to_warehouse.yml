@@ -1,0 +1,42 @@
+name: orders_to_warehouse
+batch_size: 1000
+fail_fast: false
+
+source:
+  type: postgres
+  dsn: "${ORDERS_DB_URL}"
+  query: "SELECT id, customer_id, total, status, currency, created_at, updated_at FROM orders"
+  incremental_column: updated_at
+
+transforms:
+  - type: filter
+    conditions:
+      - { field: status, op: in, value: [completed, refunded] }
+      - { field: total, op: gt, value: 0 }
+
+  - type: field_map
+    mapping:
+      customer_id: user_id
+      total: amount_usd
+    drop:
+      - currency
+
+  - type: type_cast
+    casts:
+      amount_usd: float
+      user_id: str
+    strict: false
+
+  - type: deduplicate
+    key_fields: [id]
+
+  - type: enrich
+    add_fields:
+      _loaded_at: __now__
+      _pipeline: __pipeline_name__
+
+destination:
+  type: bigquery
+  project: my-gcp-project
+  dataset: analytics
+  table: orders_fact
